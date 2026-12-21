@@ -3,6 +3,8 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,15 +23,40 @@ jobs:
           SDKM="$(ls /usr/local/lib/android/sdk/cmdline-tools/*/bin/sdkmanager | tail -n1)"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0"
+      - name: Decode fixed keystore (if secret set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > ShopeeSaleHelper/app/fixed.keystore
+            echo "Fixed keystore decoded."
+          else
+            echo "No KEYSTORE_BASE64 secret found; using default debug keystore."
+          fi
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
       - name: Build Debug APK
         working-directory: ShopeeSaleHelper
+        env:
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --no-daemon
-      - name: Upload APK
+      - name: Prepare APK name
+        run: cp ShopeeSaleHelper/app/build/outputs/apk/debug/app-debug.apk ShopeeSaleHelper.apk
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ShopeeSaleHelper-debug-apk
-          path: ShopeeSaleHelper/app/build/outputs/apk/debug/app-debug.apk
+          path: ShopeeSaleHelper.apk
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Shopee Sale Helper v1.${{ github.run_number }}
+          body: "Bản build tự động từ GitHub Actions (run #${{ github.run_number }})."
+          files: ShopeeSaleHelper.apk
+          make_latest: "true"
